@@ -1,0 +1,294 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Scanner ISBN</title>
+
+<style>
+body{
+    margin:0;
+    background:#111;
+    color:white;
+    font-family:Arial;
+    text-align:center;
+    padding:20px;
+}
+
+video{
+    width:100%;
+    max-width:500px;
+    border-radius:12px;
+    border:3px solid #333;
+    margin-top:10px;
+}
+
+button{
+    padding:12px 20px;
+    border:none;
+    border-radius:10px;
+    background:#00b894;
+    color:white;
+    font-size:16px;
+    margin:10px;
+}
+
+.card{
+    max-width:500px;
+    margin:20px auto;
+    background:#1f1f1f;
+    border-radius:12px;
+    overflow:hidden;
+    display:none;
+}
+
+.card img{
+    width:100%;
+    max-height:350px;
+    object-fit:contain;
+    background:#000;
+}
+
+.info{
+    padding:15px;
+}
+</style>
+</head>
+<body>
+
+<h1>📚 Scanner ISBN</h1>
+
+<button onclick="iniciarCamera()">Iniciar câmera</button>
+
+<p id="status">Aguardando...</p>
+
+<video id="video" autoplay playsinline></video>
+
+<div class="card" id="card">
+    <img id="capa">
+    <div class="info">
+        <h2 id="titulo"></h2>
+        <p id="autor"></p>
+        <p id="editora"></p>
+        <p id="ano"></p>
+        <p id="isbn"></p>
+    </div>
+</div>
+
+<script>
+const video = document.getElementById("video");
+const statusEl = document.getElementById("status");
+
+let detector;
+let scanning = false;
+
+async function iniciarCamera(){
+
+    try{
+
+        if(
+            !navigator.mediaDevices ||
+            !navigator.mediaDevices.getUserMedia
+        ){
+            alert("Navegador não suporta câmera.");
+            return;
+        }
+
+        const stream = await navigator.mediaDevices.getUserMedia({
+            video:{
+                facingMode:{
+                    ideal:"environment"
+                }
+            },
+            audio:false
+        });
+
+        video.srcObject = stream;
+
+        await video.play();
+
+        statusEl.innerText = "Câmera iniciada.";
+
+        if ('BarcodeDetector' in window){
+
+            detector = new BarcodeDetector({
+                formats:[
+                    'ean_13',
+                    'ean_8'
+                ]
+            });
+
+            scanning = true;
+
+            scanLoop();
+
+        }else{
+            statusEl.innerText =
+                "BarcodeDetector não suportado.";
+        }
+
+    }catch(err){
+
+        console.error(err);
+
+        statusEl.innerText =
+            "Erro ao iniciar câmera.";
+
+        alert(
+            "Permita acesso à câmera e use HTTPS."
+        );
+    }
+}
+
+async function scanLoop(){
+
+    if(!scanning) return;
+
+    try{
+
+        const barcodes =
+            await detector.detect(video);
+
+        if(barcodes.length > 0){
+
+            const code =
+                barcodes[0].rawValue;
+
+            statusEl.innerText =
+                "ISBN encontrado: " + code;
+
+            scanning = false;
+
+            buscarLivro(code);
+
+            return;
+        }
+
+    }catch(err){
+        console.error(err);
+    }
+
+    requestAnimationFrame(scanLoop);
+}
+
+async function buscarLivro(isbn){
+
+    try{
+
+        let res = await fetch(
+            `https://openlibrary.org/api/books?bibkeys=ISBN:${isbn}&format=json&jscmd=data`
+        );
+
+        let data = await res.json();
+
+        let key = `ISBN:${isbn}`;
+
+        if(data[key]){
+
+            mostrarLivro(data[key], isbn);
+
+            return;
+        }
+
+        // fallback Google Books
+
+        res = await fetch(
+            `https://www.googleapis.com/books/v1/volumes?q=isbn:${isbn}`
+        );
+
+        data = await res.json();
+
+        if(data.items && data.items.length){
+
+            mostrarGoogle(
+                data.items[0].volumeInfo,
+                isbn
+            );
+
+            return;
+        }
+
+        statusEl.innerText =
+            "Livro não encontrado.";
+
+    }catch(err){
+
+        console.error(err);
+
+        statusEl.innerText =
+            "Erro ao buscar livro.";
+    }
+}
+
+function mostrarLivro(book, isbn){
+
+    document.getElementById("titulo")
+        .innerText = book.title || "";
+
+    document.getElementById("autor")
+        .innerText =
+        "Autor: " +
+        (book.authors?.map(a=>a.name).join(", ") || "");
+
+    document.getElementById("editora")
+        .innerText =
+        "Editora: " +
+        (book.publishers?.map(p=>p.name).join(", ") || "");
+
+    document.getElementById("ano")
+        .innerText =
+        "Ano: " +
+        (book.publish_date || "");
+
+    document.getElementById("isbn")
+        .innerText =
+        "ISBN: " + isbn;
+
+    if(book.cover){
+
+        document.getElementById("capa").src =
+            book.cover.large ||
+            book.cover.medium;
+    }
+
+    document.getElementById("card")
+        .style.display = "block";
+}
+
+function mostrarGoogle(info, isbn){
+
+    document.getElementById("titulo")
+        .innerText = info.title || "";
+
+    document.getElementById("autor")
+        .innerText =
+        "Autor: " +
+        (info.authors?.join(", ") || "");
+
+    document.getElementById("editora")
+        .innerText =
+        "Editora: " +
+        (info.publisher || "");
+
+    document.getElementById("ano")
+        .innerText =
+        "Ano: " +
+        (info.publishedDate || "");
+
+    document.getElementById("isbn")
+        .innerText =
+        "ISBN: " + isbn;
+
+    if(info.imageLinks){
+
+        document.getElementById("capa").src =
+            info.imageLinks.thumbnail;
+    }
+
+    document.getElementById("card")
+        .style.display = "block";
+}
+</script>
+
+</body>
+</html>
